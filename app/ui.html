@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dead Cells Trainer</title>
+<style>
+:root{--bg:#111318;--pn:#1a1d24;--ln:#2a2f3a;--tx:#e6e6e6;--mu:#8a93a5;--ac:#e05a47;--lg:#f2b134;--ok:#4caf7a}
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;background:var(--bg);color:var(--tx);height:100vh;display:flex;flex-direction:column}
+header{display:flex;gap:12px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--ln)}
+header h1{font-size:16px;margin:0;font-weight:600}#st{color:var(--mu);flex:1}
+main{flex:1;display:grid;grid-template-columns:minmax(320px,1fr) 400px;min-height:0}
+.pn{background:var(--pn);padding:12px;display:flex;flex-direction:column;gap:10px;min-height:0;overflow:auto}
+#left{border-right:1px solid var(--ln)}
+input,select,button{font:inherit;color:var(--tx);background:#0d0f13;border:1px solid var(--ln);border-radius:6px;padding:6px 8px}
+button{cursor:pointer;background:#252a34}button:hover{border-color:var(--mu)}button.pri{background:var(--ac);border-color:var(--ac);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#list{flex:1;overflow:auto;border:1px solid var(--ln);border-radius:6px;min-height:0}
+.it{padding:6px 10px;border-bottom:1px solid var(--ln);cursor:pointer;display:flex;justify-content:space-between;gap:8px}
+.it:hover{background:#222733}.it.sel{background:#2b3140;border-left:3px solid var(--ac)}
+.ic{flex:none;width:48px;height:48px;background-repeat:no-repeat;image-rendering:pixelated;border-radius:4px;background-color:#0d0f13}
+.it .nm{display:flex;gap:10px;align-items:center}
+#selicon{width:96px;height:96px}
+.it small,.mu{color:var(--mu)}.it.lock{opacity:.45}
+#afx{display:flex;flex-direction:column;gap:2px;max-height:300px;overflow:auto;border:1px solid var(--ln);border-radius:6px;padding:6px}
+#afx label{display:flex;gap:6px;align-items:flex-start;font-size:13px}#afx label.no{opacity:.35}
+.tog{display:flex;gap:6px;align-items:center}
+#msg{min-height:20px}.err{color:var(--ac)}.good{color:var(--ok)}
+h3{margin:4px 0;font-size:13px;color:var(--mu);text-transform:uppercase;letter-spacing:.05em}
+.leg{color:var(--lg)}
+</style>
+</head>
+<body>
+<header><h1>Dead Cells Trainer</h1><span id="st">disconnected</span><button id="bconn">Connect to game</button></header>
+<main>
+<section class="pn" id="left">
+  <div class="row">
+    <input id="q" placeholder="Search items…" style="flex:1">
+    <select id="cat"><option value="">All categories</option></select>
+  </div>
+  <div class="row">
+    <label class="tog"><input type="checkbox" id="hideLocked"> Hide locked items</label>
+    <span class="mu" id="cnt"></span>
+  </div>
+  <div id="list"></div>
+</section>
+<section class="pn">
+  <h3>Item</h3>
+  <div class="row"><div id="selicon" class="ic" style="display:none"></div><div id="selname" class="mu">nothing selected</div></div>
+  <div class="row">
+    <label>Level <input type="number" id="lvl" min="1" max="30" value="1" style="width:70px"></label>
+    <input type="range" id="lvlr" min="1" max="30" value="1" style="flex:1">
+  </div>
+  <div class="mu" style="font-size:12px">Damage/effects scale with item level (the game's own formula).</div>
+  <div class="row">
+    <label class="tog leg"><input type="checkbox" id="leg"> Legendary</label>
+    <label>Qty <input type="number" id="count" min="1" max="20" value="1" style="width:60px"></label>
+  </div>
+  <h3>Affixes</h3>
+  <div class="row">
+    <label class="tog"><input type="radio" name="mode" value="r" checked> Random (game's generator)</label>
+    <label class="tog"><input type="radio" name="mode" value="m"> Pick</label>
+  </div>
+  <input id="aq" placeholder="Filter affixes…" disabled>
+  <div id="afx"><span class="mu">Select an item and “Pick”.</span></div>
+  <div class="row">
+    <button class="pri" id="bspawn" disabled>Spawn at player position</button>
+    <button id="brand" disabled>🎲 Random item</button>
+  </div>
+  <div id="msg"></div>
+</section>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+let cat=null,unlocked=null,sel=null,valid=null;
+const msg=(t,c='')=>{$('#msg').className=c;$('#msg').textContent=t};
+async function api(p,body){
+  const r=await fetch(p,body?{method:'POST',body:JSON.stringify(body)}:{});
+  const j=await r.json(); if(!r.ok) throw new Error(j.error); return j;
+}
+$('#bconn').onclick=async()=>{
+  $('#st').textContent='connecting… (first time takes a few seconds)';
+  try{
+    const s=await api('/api/connect'); $('#st').textContent='connected — '+s.status;
+    cat=await api('/api/catalog');
+    const cats=[...new Set(cat.items.map(i=>i.cat))];
+    $('#cat').innerHTML='<option value="">All categories</option>'+cats.map(c=>`<option>${c}</option>`).join('');
+    $('#brand').disabled=false; render();
+  }catch(e){$('#st').textContent='error: '+e.message}
+};
+$('#hideLocked').onchange=async e=>{
+  if(e.target.checked&&!unlocked){
+    try{unlocked=new Set(await api('/api/unlocked'))}
+    catch(err){e.target.checked=false;msg(err.message,'err');return}
+  }
+  render();
+};
+function filtered(){
+  const q=$('#q').value.toLowerCase(),c=$('#cat').value,h=$('#hideLocked').checked;
+  return cat.items.filter(i=>(!c||i.cat===c)&&(!q||i.name.toLowerCase().includes(q)||i.id.toLowerCase().includes(q))&&(!h||unlocked.has(i.id)));
+}
+function render(){
+  if(!cat) return;
+  const f=filtered(); $('#cnt').textContent=f.length+' items';
+  $('#list').innerHTML=f.map(i=>`<div class="it${sel&&sel.id===i.id?' sel':''}${unlocked&&!unlocked.has(i.id)?' lock':''}" data-id="${i.id}"><span class="nm"><span class="ic" style="${icon(i,48)}"></span>${esc(i.name)}</span><small>${i.cat}</small></div>`).join('');
+}
+function icon(i,px){
+  if(!cat.atlasW) return '';
+  const k=px/cat.iconSize;
+  return `background-image:url(/icons.png);background-size:${cat.atlasW*k}px ${cat.atlasH*k}px;background-position:-${i.ix*cat.iconSize*k}px -${i.iy*cat.iconSize*k}px`;
+}
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+$('#q').oninput=render;$('#cat').onchange=render;
+$('#list').onclick=e=>{const d=e.target.closest('.it'); if(d) select(cat.items.find(i=>i.id===d.dataset.id))};
+async function select(it){
+  sel=it; valid=null; render();
+  const si=$('#selicon'); si.style.cssText=icon(it,96); si.style.display=cat.atlasW?'':'none';
+  $('#selname').innerHTML=`<b>${esc(it.name)}</b> <span class="mu">(${it.id}) ${it.tier.join(' / ')}</span>`;
+  $('#bspawn').disabled=false; renderAfx();
+  try{valid=new Set(await api('/api/affixes',{item:it.id,affixes:cat.affixes.map(a=>a.id)}))}catch(e){msg(e.message,'err')}
+  if(sel===it) renderAfx();
+}
+const mode=()=>document.querySelector('input[name=mode]:checked').value;
+function renderAfx(){
+  const m=mode()==='m'; $('#aq').disabled=!m;
+  if(!m||!sel){$('#afx').innerHTML='<span class="mu">'+(sel?'The game will roll the affixes.':'Select an item.')+'</span>';return}
+  const q=$('#aq').value.toLowerCase();
+  const checked=new Set([...document.querySelectorAll('#afx input:checked')].map(x=>x.value));
+  const list=cat.affixes.filter(a=>(!valid||valid.has(a.id))&&(!q||a.desc.toLowerCase().includes(q)||a.id.toLowerCase().includes(q)));
+  $('#afx').innerHTML=list.length?list.map(a=>`<label><input type="checkbox" value="${a.id}"${checked.has(a.id)?' checked':''}><span>${esc(a.desc||a.id)} <span class="mu">${a.id}</span></span></label>`).join(''):'<span class="mu">'+(valid?'No compatible affixes.':'Loading compatible affixes…')+'</span>';
+}
+document.querySelectorAll('input[name=mode]').forEach(r=>r.onchange=renderAfx);$('#aq').oninput=renderAfx;
+$('#lvl').oninput=e=>$('#lvlr').value=e.target.value;$('#lvlr').oninput=e=>$('#lvl').value=e.target.value;
+async function spawn(it,random){
+  const body={item:it.id,level:+$('#lvl').value,legendary:$('#leg').checked,random,count:+$('#count').value,
+    affixes:random?($('#leg').checked?it.legend:[]):[...($('#leg').checked?it.legend:[]),...[...document.querySelectorAll('#afx input:checked')].map(x=>x.value)]};
+  msg('spawning…');
+  try{const r=await api('/api/spawn',body);const sk=(r.result.match(/skipped=(\S+)/)||[])[1];
+    msg(`✔ ${it.name} spawned`+(sk&&sk!=='-'?` (skipped: ${sk})`:''),'good')}
+  catch(e){msg(e.message,'err')}
+}
+$('#bspawn').onclick=()=>sel&&spawn(sel,mode()==='r');
+$('#brand').onclick=()=>{const f=filtered().filter(i=>i.drop);if(!f.length)return;const it=f[Math.random()*f.length|0];select(it);spawn(it,true)};
+</script>
+</body>
+</html>

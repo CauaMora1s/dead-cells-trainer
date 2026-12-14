@@ -1,0 +1,36 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: Install 32-bit MinGW
+        run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-i686
+      - name: Build
+        run: make
+      - name: Package
+        run: |
+          cp scripts/run-linux.sh dist/
+          cd dist && zip -9 DeadCellsTrainer.zip DeadCellsTrainer.exe run-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeadCellsTrainer
+          path: dist/DeadCellsTrainer.zip
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/DeadCellsTrainer.zip
