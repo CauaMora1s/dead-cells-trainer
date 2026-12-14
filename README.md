@@ -3,6 +3,8 @@
 An external item-spawn trainer for **Dead Cells** (Steam, single-player). Pick any weapon, skill, shield, amulet or consumable, set its level, make it legendary, choose or roll affixes, and drop it at your character's feet.
 
 > **Unofficial fan tool.** Not affiliated with or endorsed by Motion Twin, Evil Empire or Playdigious. Single-player/offline use only. Back up your save before using it.
+>
+> **Daily runs are blocked.** The trainer refuses to spawn anything in a Daily Challenge run, so it can't be used to cheat the leaderboard.
 
 ## Features
 
@@ -86,6 +88,7 @@ GitHub Actions builds every push. Pushing a `v*` tag publishes a release with `D
 |---|---|
 | `Dead Cells is not running` | Start the game first (the trainer looks for `deadcells.exe` / `deadcells_gl.exe`). |
 | `no hero (start a run)` / `game paused or not in a run` | Enter a level and unpause; commands run on the game's update tick. |
+| `spawning is disabled in Daily runs` | Working as intended: the trainer is for normal runs only. |
 | `HashLink types not found (unsupported game version?)` | A game update changed something. Open an issue with `dctrainer.log`. |
 | Anything else | Check `%TEMP%\dctrainer.log` (Windows) or the same path inside the Proton prefix (Linux). |
 

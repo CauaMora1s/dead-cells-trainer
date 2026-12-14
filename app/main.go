@@ -31,7 +31,7 @@ var dllBytes []byte
 //go:embed ui.html
 var uiHTML []byte
 
-const pipeName = `\\.\pipe\dctrainer-v1` // must match PIPE_NAME in dll/dctrainer.c
+const pipeName = `\\.\pipe\dctrainer-v2` // must match PIPE_NAME in dll/dctrainer.c
 
 var (
 	k32                  = syscall.NewLazyDLL("kernel32.dll")

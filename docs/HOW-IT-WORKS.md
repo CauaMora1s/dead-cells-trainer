@@ -51,6 +51,8 @@ Two HashLink details matter here:
 - A `__constructor__` read from a class object is a closure bound to that class object. The DLL rebinds it to the freshly allocated instance before calling it.
 - Arguments of type `ref<T>` can't be passed through `hl_dyn_call`, so the DLL passes `null`, which means the default value.
 
+**Daily runs**: the game creates `Game.scoring` (a `ScoringMode`) only when the run starts on a Daily level (level group 4, the `S_*` levels). `SPAWN` checks that field and refuses to run in a Daily.
+
 "Hide locked items" calls `user.itemMeta.hasUnlockedItem(id)` for each item.
 
 ## 6. Catalog and icons (`app/catalog.go`)
@@ -65,7 +67,7 @@ The UI reads three files straight from the user's own `res.pak` at runtime. Noth
 
 ## Pipe protocol
 
-`\\.\pipe\dctrainer-v1` takes one command per line. Replies start with `OK` or `ERR`.
+`\\.\pipe\dctrainer-v2` takes one command per line. Replies start with `OK` or `ERR`.
 
 | Command | Reply |
 |---|---|

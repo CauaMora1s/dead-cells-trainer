@@ -6,8 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#define VERSION "1.0.0"
-#define PIPE_NAME L"\\\\.\\pipe\\dctrainer-v1"
+#define VERSION "1.1.0"
+#define PIPE_NAME L"\\\\.\\pipe\\dctrainer-v2"
 
 // ---------- HashLink runtime (32-bit) ----------
 typedef struct hl_type hl_type;
@@ -290,6 +290,9 @@ static int cmd_affixes(void *self, char *args) {
 // SPAWN id level legendary(0/1) mode(r|m) affixes(-|a,b) count
 static int cmd_spawn(void *self, char *args) {
     ctx_t c; if (!get_ctx(&c, self)) return 0;
+    // Daily Challenge: the game only creates Game.scoring for runs started on a Daily level ("S_*").
+    // Spawning is refused there so the trainer can't be used to cheat the Daily leaderboard.
+    if (getp(c.game, "scoring")) FAIL("spawning is disabled in Daily runs");
     char id[128], mode[4], afx[8192]; int level, leg, count;
     if (sscanf(args, "%127s %d %d %3s %8191s %d", id, &level, &leg, mode, afx, &count) != 6) FAIL("usage: SPAWN id level legendary mode affixes count");
     if (count < 1) count = 1; if (count > 20) count = 20;
