@@ -25,13 +25,19 @@ button:disabled{opacity:.5;cursor:default}
 #afx{display:flex;flex-direction:column;gap:2px;max-height:300px;overflow:auto;border:1px solid var(--ln);border-radius:6px;padding:6px}
 #afx label{display:flex;gap:6px;align-items:flex-start;font-size:13px}#afx label.no{opacity:.35}
 .tog{display:flex;gap:6px;align-items:center}
-#msg{min-height:20px}.err{color:var(--ac)}.good{color:var(--ok)}
+#msg,#rmsg{min-height:20px}
+.tabs{display:flex;gap:4px}.tabs button.on{background:var(--ac);border-color:var(--ac)}
+#run{flex:1;overflow:auto;padding:16px;display:none}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;max-width:1100px}
+.card{background:var(--pn);border:1px solid var(--ln);border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.card .v{font-size:22px;font-weight:600}
+.card input[type=number]{width:90px}.err{color:var(--ac)}.good{color:var(--ok)}
 h3{margin:4px 0;font-size:13px;color:var(--mu);text-transform:uppercase;letter-spacing:.05em}
 .leg{color:var(--lg)}
 </style>
 </head>
 <body>
-<header><h1>Dead Cells Trainer</h1><span id="st">disconnected</span><button id="bconn">Connect to game</button></header>
+<header><h1>Dead Cells Trainer</h1><div class="tabs"><button id="tItems" class="on">Items</button><button id="tRun">Run</button></div><span id="st">disconnected</span><button id="bconn">Connect to game</button></header>
 <main>
 <section class="pn" id="left">
   <div class="row">
@@ -70,6 +76,30 @@ h3{margin:4px 0;font-size:13px;color:var(--mu);text-transform:uppercase;letter-s
   <div id="msg"></div>
 </section>
 </main>
+<section id="run">
+  <div class="row" style="margin-bottom:12px"><button id="rref">Refresh</button><span id="rmsg"></span></div>
+  <div class="cards">
+    <div class="card"><h3>Gold</h3><div class="v" id="v_gold">–</div>
+      <div class="row"><input type="number" id="d_gold" value="1000"><button data-res="gold" data-sign="1">Add</button><button data-res="gold" data-sign="-1">Remove</button></div></div>
+    <div class="card"><h3>Cells</h3><div class="v" id="v_cells">–</div>
+      <div class="row"><input type="number" id="d_cells" value="100"><button data-res="cells" data-sign="1">Add</button><button data-res="cells" data-sign="-1">Remove</button></div>
+      <div class="mu" style="font-size:12px">Cells spent at the Collector change your permanent progress.</div></div>
+    <div class="card"><h3>Kills</h3><div class="v" id="v_kills">–</div>
+      <div class="row"><input type="number" id="d_kills" value="10"><button data-res="kills" data-sign="1">Add</button><button data-res="kills" data-sign="-1">Remove</button></div>
+      <div class="mu" style="font-size:12px">For kill-count doors. The HUD counter updates on your next kill.</div></div>
+    <div class="card"><h3>Scrolls</h3>
+      <div class="row"><span style="width:80px">Brutality</span><b id="v_brutality">–</b><button data-st="b" data-sign="1">Drop scroll</button></div>
+      <div class="row"><span style="width:80px">Tactics</span><b id="v_tactics">–</b><button data-st="t" data-sign="1">Drop scroll</button></div>
+      <div class="row"><span style="width:80px">Survival</span><b id="v_survival">–</b><button data-st="s" data-sign="1">Drop scroll</button></div>
+      <div class="mu" style="font-size:12px">Drops a real scroll at your feet. Pick it up to apply it.</div></div>
+    <div class="card"><h3>Health</h3>
+      <div class="row"><button data-cmd="HEAL">Full heal</button><button data-cmd="FLASKS">Refill flasks</button></div>
+      <div class="row"><button data-cmd="CURSE">Remove curse</button><span class="mu">curse: <b id="v_curse">–</b></span></div></div>
+    <div class="card"><h3>God mode</h3>
+      <label class="tog"><input type="checkbox" id="god"> Invincible</label>
+      <div class="mu" style="font-size:12px">Stays on across levels until you turn it off.</div></div>
+  </div>
+</section>
 <script>
 const $=s=>document.querySelector(s);
 let cat=null,unlocked=null,sel=null,valid=null;
@@ -141,6 +171,27 @@ async function spawn(it,random){
 }
 $('#bspawn').onclick=()=>sel&&spawn(sel,mode()==='r');
 $('#brand').onclick=()=>{const f=filtered().filter(i=>i.drop);if(!f.length)return;const it=f[Math.random()*f.length|0];select(it);spawn(it,true)};
+
+// ---- tabs / run cheats ----
+function tab(run){$('main').style.display=run?'none':'';$('#run').style.display=run?'block':'none';
+  $('#tItems').classList.toggle('on',!run);$('#tRun').classList.toggle('on',run);if(run)refresh();}
+$('#tItems').onclick=()=>tab(false);$('#tRun').onclick=()=>tab(true);
+const rmsg=(t,c='')=>{$('#rmsg').className=c;$('#rmsg').textContent=t};
+async function refresh(){
+  try{const st=await api('/api/state');
+    for(const k of ['gold','cells','kills','brutality','tactics','survival','curse']){const e=$('#v_'+k);if(e)e.textContent=st[k]??'–'}
+    $('#god').checked=!!st.god; rmsg(st.daily?'Daily run: cheats are disabled.':'',st.daily?'err':'');
+  }catch(e){rmsg(e.message,'err')}
+}
+async function cheat(body){
+  try{await api('/api/cheat',body);rmsg('✔ done','good')}catch(e){rmsg(e.message,'err')}
+  setTimeout(refresh,250);
+}
+$('#rref').onclick=refresh;
+document.querySelectorAll('[data-res]').forEach(b=>b.onclick=()=>cheat({cmd:'RES',kind:b.dataset.res,delta:+$('#d_'+b.dataset.res).value*+b.dataset.sign}));
+document.querySelectorAll('[data-st]').forEach(b=>b.onclick=()=>cheat({cmd:'STATS',b:0,t:0,s:0,[b.dataset.st]:+b.dataset.sign}));
+document.querySelectorAll('[data-cmd]').forEach(b=>b.onclick=()=>cheat({cmd:b.dataset.cmd}));
+$('#god').onchange=e=>cheat({cmd:'GOD',on:e.target.checked});
 </script>
 </body>
 </html>

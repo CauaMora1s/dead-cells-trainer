@@ -31,7 +31,7 @@ var dllBytes []byte
 //go:embed ui.html
 var uiHTML []byte
 
-const pipeName = `\\.\pipe\dctrainer-v2` // must match PIPE_NAME in dll/dctrainer.c
+const pipeName = `\\.\pipe\dctrainer-v4` // must match PIPE_NAME in dll/dctrainer.c
 
 var (
 	k32                  = syscall.NewLazyDLL("kernel32.dll")
@@ -357,6 +357,63 @@ func main() {
 		}
 		res, err := a.pipe.Send(fmt.Sprintf("SPAWN %s %d %d %s %s %d", clean(q.Item), q.Level, leg, mode, afx, q.Count))
 		writeJSON(w, map[string]string{"result": res}, err)
+	})
+
+	// run cheats: whitelisted commands forwarded to the DLL
+	cheatArgs := map[string]func(q map[string]any) (string, bool){
+		"RES": func(q map[string]any) (string, bool) {
+			k, _ := q["kind"].(string)
+			d, ok := q["delta"].(float64)
+			return fmt.Sprintf("%s %d", clean(k), int(d)), ok && (k == "gold" || k == "cells" || k == "kills")
+		},
+		"STATS": func(q map[string]any) (string, bool) {
+			b, _ := q["b"].(float64)
+			t, _ := q["t"].(float64)
+			s, _ := q["s"].(float64)
+			return fmt.Sprintf("%d %d %d", int(b), int(t), int(s)), true
+		},
+		"GOD": func(q map[string]any) (string, bool) {
+			on, ok := q["on"].(bool)
+			if on {
+				return "1", ok
+			}
+			return "0", ok
+		},
+		"HEAL":   func(map[string]any) (string, bool) { return "", true },
+		"FLASKS": func(map[string]any) (string, bool) { return "", true },
+		"CURSE":  func(map[string]any) (string, bool) { return "", true },
+	}
+	mux.HandleFunc("/api/cheat", func(w http.ResponseWriter, r *http.Request) {
+		var q map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+			writeJSON(w, nil, err)
+			return
+		}
+		cmd, _ := q["cmd"].(string)
+		f, ok := cheatArgs[cmd]
+		if !ok {
+			writeJSON(w, nil, errors.New("unknown command"))
+			return
+		}
+		args, ok := f(q)
+		if !ok {
+			writeJSON(w, nil, errors.New("bad arguments"))
+			return
+		}
+		res, err := a.pipe.Send(strings.TrimSpace(cmd + " " + args))
+		writeJSON(w, map[string]string{"result": res}, err)
+	})
+	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
+		res, err := a.pipe.Send("STATE")
+		st := map[string]int{}
+		for _, kv := range strings.Fields(res) {
+			if k, v, ok := strings.Cut(kv, "="); ok {
+				n := 0
+				fmt.Sscanf(v, "%d", &n)
+				st[k] = n
+			}
+		}
+		writeJSON(w, st, err)
 	})
 
 	ln, err := net.Listen("tcp", *addr)

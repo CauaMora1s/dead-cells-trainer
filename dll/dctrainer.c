@@ -6,8 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#define VERSION "1.1.0"
-#define PIPE_NAME L"\\\\.\\pipe\\dctrainer-v2"
+#define VERSION "1.2.0"
+#define PIPE_NAME L"\\\\.\\pipe\\dctrainer-v4"
 
 // ---------- HashLink runtime (32-bit) ----------
 typedef struct hl_type hl_type;
@@ -288,6 +288,8 @@ static int cmd_affixes(void *self, char *args) {
 }
 
 // SPAWN id level legendary(0/1) mode(r|m) affixes(-|a,b) count
+static int drop_item(ctx_t *c, void *item);
+static int no_daily(ctx_t *c);
 static int cmd_spawn(void *self, char *args) {
     ctx_t c; if (!get_ctx(&c, self)) return 0;
     // Daily Challenge: the game only creates Game.scoring for runs started on a Daily level ("S_*").
@@ -298,7 +300,6 @@ static int cmd_spawn(void *self, char *args) {
     if (count < 1) count = 1; if (count > 20) count = 20;
     if (level < 1) level = 1; if (level > 99) level = 99;
 
-    int cx = geti(c.hero, "cx"), cy = geti(c.hero, "cy");
 
     strcpy(g_out, "OK ");
     char skipped[2048] = "";
@@ -333,12 +334,104 @@ static int cmd_spawn(void *self, char *args) {
                 if (!CALLM(item, "addAffix", NULL, (vdynamic *)s, NULL)) return 0;
             }
         }
-        void *drop = hl_alloc_obj(g_types[T_DROP]);
-        vdynamic *da[] = {(vdynamic *)c.level, bi(cx), bi(cy), (vdynamic *)item, bb(0), NULL};
-        if (!construct(T_DROP, drop, "ItemDrop.new", da, 6)) return 0;
-        if (!CALL0(drop, "init", NULL)) return 0;
+        if (!drop_item(&c, item)) return 0;
     }
     outf("spawned=%d skipped=%s", count, skipped[0] ? skipped : "-");
+    return 1;
+}
+
+// ---------- cheats (all refused in Daily runs) ----------
+static int no_daily(ctx_t *c) {
+    if (getp(c->game, "scoring")) FAIL("cheats are disabled in Daily runs");
+    return 1;
+}
+
+static int g_god;          // god mode wanted
+static void *g_god_hero;   // hero instance it was applied to (a new level creates a new hero)
+
+static int set_god(void *hero, int on) {
+    if (!CALLM(hero, "toggleFullInvincibility", NULL, bb(on))) return 0;
+    g_god_hero = on ? hero : NULL;
+    return 1;
+}
+
+// RES gold|cells|kills delta
+static int cmd_res(void *self, char *args) {
+    ctx_t c; if (!get_ctx(&c, self) || !no_daily(&c)) return 0;
+    char kind[16]; int d;
+    if (sscanf(args, "%15s %d", kind, &d) != 2) FAIL("usage: RES gold|cells|kills delta");
+    void *data = getp(c.game, "data");
+    if (!data) FAIL("game data not found");
+    if (!strcmp(kind, "gold") || !strcmp(kind, "cells")) {
+        int gold = kind[0] == 'g';
+        const char *m = d >= 0 ? (gold ? "addMoney" : "addCells") : (gold ? "substractMoney" : "substractCells");
+        int cur = geti(data, gold ? "money" : "cells");
+        int amt = d >= 0 ? d : (-d > cur ? cur : -d);
+        if (amt && !CALLM(c.hero, m, NULL, bi(amt), NULL)) return 0;
+    } else if (!strcmp(kind, "kills")) {
+        int v = geti(data, "killCount") + d; if (v < 0) v = 0;
+        hl_dyn_seti(data, H("killCount"), T_i32, v);
+        if (geti(data, "maxKillCount") < v) hl_dyn_seti(data, H("maxKillCount"), T_i32, v);
+    } else FAIL("unknown resource: %s", kind);
+    return 1;
+}
+
+// drops `item` on the floor under the hero
+static int drop_item(ctx_t *c, void *item) {
+    void *drop = hl_alloc_obj(g_types[T_DROP]);
+    vdynamic *da[] = {(vdynamic *)c->level, bi(geti(c->hero, "cx")), bi(geti(c->hero, "cy")), (vdynamic *)item, bb(0), NULL};
+    if (!construct(T_DROP, drop, "ItemDrop.new", da, 6)) return 0;
+    return CALL0(drop, "init", NULL);
+}
+
+// STATS nBrutality nTactics nSurvival -> drops real scroll items (the game counts scrolls in the
+// inventory to compute tiers, so picking them up applies health, damage and HUD the normal way)
+static int cmd_stats(void *self, char *args) {
+    ctx_t c; if (!get_ctx(&c, self) || !no_daily(&c)) return 0;
+    int n[3];
+    if (sscanf(args, "%d %d %d", &n[0], &n[1], &n[2]) != 3) FAIL("usage: STATS b t s");
+    static const char *ID[3] = {"BrutalityUp", "TacticUp", "SurvivalUp"};
+    for (int i = 0; i < 3; i++)
+        for (int k = 0; k < n[i] && k < 20; k++) {
+            void *item = new_item(ID[i], 0);
+            if (!item || !drop_item(&c, item)) return 0;
+        }
+    return 1;
+}
+
+// refills flasks the way a healing fountain does
+static int refill_flasks(void *hero) {
+    void *mgr = getp(hero, "mainSkillsManager");
+    void *arr = getp(mgr, "skills");
+    if (!arr) FAIL("hero skills not found");
+    int n = geti(arr, "length");
+    uint8_t *va = getp(arr, "array"); // varray: header is 16 bytes on x86
+    for (int i = 0; i < n && va; i++) {
+        void *sk = ((void **)(va + 16))[i];
+        vclosure *f = sk ? getp(sk, "onFountainRefill") : NULL;
+        if (f && !callc(f, "onFountainRefill", NULL, 0, NULL)) return 0;
+    }
+    return 1;
+}
+
+// HEAL | FLASKS | CURSE | GOD 0/1
+static int cmd_simple(void *self, const char *cmd, char *args) {
+    ctx_t c; if (!get_ctx(&c, self) || !no_daily(&c)) return 0;
+    if (!strcmp(cmd, "HEAL")) return CALL0(c.hero, "fullHeal", NULL);
+    if (!strcmp(cmd, "FLASKS")) return refill_flasks(c.hero);
+    if (!strcmp(cmd, "CURSE")) return CALL0(c.hero, "endCurse", NULL);
+    if (!strcmp(cmd, "GOD")) { g_god = atoi(args) != 0; return set_god(c.hero, g_god); }
+    FAIL("unknown command");
+}
+
+// STATE -> current values for the UI
+static int cmd_state(void *self) {
+    ctx_t c; if (!get_ctx(&c, self)) return 0;
+    void *data = getp(c.game, "data");
+    snprintf(g_out, g_outcap, "OK gold=%d cells=%d kills=%d brutality=%d tactics=%d survival=%d curse=%d god=%d daily=%d",
+             geti(data, "money"), geti(data, "cells"), geti(data, "killCount"), geti(c.hero, "brutalityTier"),
+             geti(c.hero, "tacticTier"), geti(c.hero, "survivalTier"), geti(c.hero, "curseCounter"), g_god,
+             getp(c.game, "scoring") != NULL);
     return 1;
 }
 
@@ -350,8 +443,16 @@ static void run_command(void *self, char *line) {
     if (!strcmp(line, "UNLOCKED")) ok = cmd_unlocked(self, args);
     else if (!strcmp(line, "AFFIXES")) ok = cmd_affixes(self, args);
     else if (!strcmp(line, "SPAWN")) ok = cmd_spawn(self, args);
+    else if (!strcmp(line, "RES")) ok = cmd_res(self, args);
+    else if (!strcmp(line, "STATS")) ok = cmd_stats(self, args);
+    else if (!strcmp(line, "STATE")) ok = cmd_state(self);
+    else if (!strcmp(line, "HEAL") || !strcmp(line, "FLASKS") || !strcmp(line, "CURSE") || !strcmp(line, "GOD")) {
+        ok = cmd_simple(self, line, args);
+        if (ok) snprintf(g_out, g_outcap, "OK");
+    }
     else if (!strcmp(line, "HERO")) { ctx_t c; ok = get_ctx(&c, self); if (ok) snprintf(g_out, g_outcap, "OK cx=%d cy=%d", geti(c.hero, "cx"), geti(c.hero, "cy")); }
     else { snprintf(g_err, sizeof g_err, "unknown command"); ok = 0; }
+    if (ok && !g_out[0]) snprintf(g_out, g_outcap, "OK");
     if (!ok) snprintf(g_out, g_outcap, "ERR %s", g_err[0] ? g_err : "failed");
 }
 
@@ -363,6 +464,7 @@ static HANDLE g_done;
 
 __attribute__((force_align_arg_pointer))
 static void __cdecl hero_fixed_update(void *self) {
+    if (g_god && self != g_god_hero && g_state != 2) { g_err[0] = 0; set_god(self, 1); }
     if (g_state == 1 && InterlockedCompareExchange(&g_state, 2, 1) == 1) {
         run_command(self, g_req);
         g_state = 3;
